@@ -1,0 +1,72 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+    container_name: ai-mail-app
+    restart: unless-stopped
+    working_dir: /var/www/html
+    volumes:
+      - ./:/var/www/html
+    # NOTE: we deliberately do NOT inject .env as container environment
+    # variables. Laravel loads .env from the filesystem, and real OS env vars
+    # would otherwise override phpunit.xml's testing values (sqlite, array
+    # session, APP_ENV=testing) and break the test suite.
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - ai-mail
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: ai-mail-nginx
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    volumes:
+      - ./:/var/www/html
+      - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - app
+    networks:
+      - ai-mail
+
+  mysql:
+    image: mysql:8.0
+    container_name: ai-mail-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: "${DB_DATABASE:-ai_mail}"
+      MYSQL_USER: "${DB_USERNAME:-ai_mail}"
+      MYSQL_PASSWORD: "${DB_PASSWORD:-secret}"
+      MYSQL_ROOT_PASSWORD: "${DB_ROOT_PASSWORD:-rootsecret}"
+    ports:
+      - "3307:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${DB_ROOT_PASSWORD:-rootsecret}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks:
+      - ai-mail
+
+  node:
+    image: node:20-alpine
+    container_name: ai-mail-node
+    working_dir: /var/www/html
+    volumes:
+      - ./:/var/www/html
+    command: sh -c "npm install && npm run build && npx vite build --watch"
+    networks:
+      - ai-mail
+
+networks:
+  ai-mail:
+    driver: bridge
+
+volumes:
+  mysql-data:
+    driver: local
